@@ -18,7 +18,7 @@
 
 let
   pname = "flclash";
-  version = "0.9.4";
+  version = "0.9.5";
 
   src = fetchFromGitHub {
     owner = "chen08209";
@@ -29,7 +29,7 @@ let
       export GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf
       export GIT_CONFIG_VALUE_0=git@github.com:
     '';
-    hash = "sha256-SkefPGfdxB04wHcBg/Dg4ZZkvLjJb/LHzxtRe9u2reA=";
+    hash = "sha256-+EBrNQnR4o6LShhN/g3fUQT8Ef6FFJjnuFLwFMGexH0=";
     fetchSubmodules = true;
   };
 
@@ -61,7 +61,7 @@ let
     # go = go_1_27：module.nix 的 go 是 callPackage 已经填好的函数参数，
     # 传进去只会变成 derivation 属性，vendor FOD 仍然用默认的 1.26.7。
 
-    vendorHash = "sha256-FeSLlJ70KSiWFoZ61yyj9BoZTPHdv7lnwPBEnCmNElg=";
+    vendorHash = "sha256-UqV876KJcvr4xCdo2SktvGdNaj0v9YgADPWV6Pu22aQ=";
 
     env.CGO_ENABLED = 0;
 
@@ -97,7 +97,7 @@ let
 
     sourceRoot = "source/services/helper";
 
-    # 0.9.x 更新了 helper 的 Cargo 依赖，cargoHash 已按 0.9.1 重算。
+    # helper 的 Cargo 依赖集自 0.9.1 起未变，cargoHash 沿用。
     cargoHash = "sha256-M7m+rs96S4CkQK/mnJ+5IcHXQKMl3Yp2bovdpwc+Nn4=";
 
     preBuild = ''
@@ -120,7 +120,7 @@ let
     sourceRoot = "source/plugins/rust_api/rust";
 
     # 同上：按当前版本的 Cargo.lock 重算。
-    cargoHash = "sha256-DKMzkfDt2CJYqaxcm635seFJydKNNdtC69o2b2bWWUY=";
+    cargoHash = "sha256-PbZtKbvjgfQSbIuPO43SBsD7BeLWa2dlB4DdDaz6G7I=";
 
     # 0.9.4 起 rust_api 依赖 global-hotkey，会走 glib-sys / gio-sys / gtk-sys，
     # 需要 pkg-config 和 GTK3 的开发文件才能编译。
