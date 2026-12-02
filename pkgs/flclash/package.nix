@@ -14,6 +14,7 @@
   pkg-config,
   glib,
   gtk3,
+  sqlite,
 }:
 
 let
@@ -190,7 +191,13 @@ flutter.buildFlutterApplication {
     libayatana-appindicator
     # 0.9.0 起 linux/CMakeLists.txt 直接 pkg_check_modules(X11 REQUIRED)
     libx11
+    sqlite
   ];
+
+  # sqlite3 的 Dart 包走 LookupSystem("sqlite3")，用裸文件名 dlopen，
+  # 没有 DT_NEEDED 可追踪，runtimeDependencies 不会被无条件写进 RPATH，
+  # 必须用 appendRunpaths 直接追加（新版 nixpkgs 的 pub setup hook 不再代劳）。
+  appendRunpaths = [ "${lib.getLib sqlite}/lib" ];
 
   flutterBuildFlags = [ "--dart-define=APP_ENV=stable" ];
 
@@ -201,7 +208,15 @@ flutter.buildFlutterApplication {
   # 设了），于是运行时报：
   #   Invalid argument(s): Failed to load dynamic library 'librust_api.so': 没有那个文件或目录
   # dartFixupHook 支持 extraWrapProgramArgs，用它给 bin/ 里的包装脚本补上 LD_LIBRARY_PATH。
-  extraWrapProgramArgs = ''--suffix LD_LIBRARY_PATH : "$out/app/flclash/lib"'';
+  # 新版 dartFixupHook 会把字符串整体当成一个参数并转义，`$out` 不再被构建 shell
+  # 展开（wrapper 里留下字面量 "$out/..."，运行期 librust_api.so 就找不到）。
+  # 改成 list 形式 + placeholder：输出路径在 fixup 阶段替换成真实 store path。
+  extraWrapProgramArgs = [
+    "--suffix"
+    "LD_LIBRARY_PATH"
+    ":"
+    "${placeholder "out"}/app/flclash/lib"
+  ];
 
   desktopItems = [
     (makeDesktopItem {
