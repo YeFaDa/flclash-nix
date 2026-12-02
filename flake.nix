@@ -2,7 +2,7 @@
   description = "FlClash for NixOS — 带可用的 TUN（虚拟网卡）模式";
 
   inputs = {
-    # 打包固定使用 flutter350，nixos-unstable 上有这个属性集。
+    # 打包使用 nixpkgs 的未版本化 flutter（自动跟随当前稳定的 Flutter SDK）。
     # 想锁到别的分支就改这里，或者用 inputs.flclash-nix.inputs.nixpkgs.follows 复用你自己的 nixpkgs。
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";

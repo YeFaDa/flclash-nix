@@ -1,7 +1,7 @@
 {
   lib,
   fetchFromGitHub,
-  flutter350,
+  flutter,
   keybinder3,
   libayatana-appindicator,
   buildGo127Module,
@@ -140,7 +140,7 @@ let
     '';
   };
 in
-flutter350.buildFlutterApplication {
+flutter.buildFlutterApplication {
   inherit pname version src;
 
   # nixpkgs 会拿 pubspec.lock 里的 `sdks.dart` 当作**根包**的 language version
