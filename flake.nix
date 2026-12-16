@@ -12,6 +12,7 @@
     {
       overlays.default = final: prev: {
         flclash = final.callPackage ./pkgs/flclash/package.nix { };
+        flclash-bin = final.callPackage ./pkgs/flclash-bin/package.nix { };
       };
 
       nixosModules.default = self.nixosModules.flclash;
@@ -33,6 +34,7 @@
       {
         packages = {
           flclash = pkgs.flclash;
+          flclash-bin = pkgs.flclash-bin;
           flclashCore = pkgs.flclash.core;
           flclashHelper = pkgs.flclash.helper;
           flclashRustApi = pkgs.flclash.rustApi;

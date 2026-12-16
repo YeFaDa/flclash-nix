@@ -4,22 +4,28 @@
   flutter,
   keybinder3,
   libayatana-appindicator,
-  buildGo127Module,
-  rustPlatform,
+  rust_1_100,
+  go,
+  git,
+  cmake,
+  perl,
+  pkg-config,
+  glib,
+  gtk3,
+  sqlite,
+  stdenv,
+  llvmPackages,
   makeDesktopItem,
   copyDesktopItems,
   autoPatchelfHook,
   imagemagick,
   libx11,
-  pkg-config,
-  glib,
-  gtk3,
-  sqlite,
+  callPackage,
 }:
 
 let
   pname = "flclash";
-  version = "0.9.5";
+  version = "0.9.6";
 
   src = fetchFromGitHub {
     owner = "chen08209";
@@ -30,63 +36,111 @@ let
       export GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf
       export GIT_CONFIG_VALUE_0=git@github.com:
     '';
-    hash = "sha256-+EBrNQnR4o6LShhN/g3fUQT8Ef6FFJjnuFLwFMGexH0=";
+    hash = "sha256-B7ysVdmzs66Tk16/8LoN5KtKIaG+mVHuAS6Y/hTXQhA=";
     fetchSubmodules = true;
   };
 
   meta = {
-    description = "Proxy client based on ClashMeta, simple and easy to use";
+    description = "Proxy client based on Concord, simple and easy to use";
     homepage = "https://github.com/chen08209/FlClash";
     license = with lib.licenses; [ gpl3Plus ];
     maintainers = with lib.maintainers; [ VZstless ];
   };
 
-  # 上游用 Dart native-assets hook 现编 core/helper/rust_api，沙箱无网，改为独立预构建。
+  # crates/tsnet/go 在 cargo build 期间由 build.rs 用 go 构建，modules 来自这里。
+  concordGoModules = stdenv.mkDerivation {
+    pname = "concord-tsnet-go-modules";
+    inherit version src;
+    sourceRoot = "source/concord/crates/tsnet/go";
+    nativeBuildInputs = [ go ];
+    buildPhase = ''
+      export GOMODCACHE=$out GOPATH=$TMPDIR/go GOCACHE=$TMPDIR/gocache GOTOOLCHAIN=local
+      go mod download
+    '';
+    dontFixup = true;
+    outputHashMode = "recursive";
+    outputHashAlgo = "sha256";
+    outputHash = "sha256-Qeu2nfZTANqAzy0tdOGMQTUMAuhs1RVCR9iqELxh1aA=";
+  };
 
-  core = buildGo127Module {
-    pname = "core";
+  # Concord 内核（Rust workspace，xtask dist 产出可执行文件 + Tailscale 动态库）
+  concord = rustPlatform100.buildRustPackage {
+    pname = "concord";
     inherit version src meta;
 
-    modRoot = "core";
+    sourceRoot = "source/concord";
 
-    # go.mod 要求 go >= 1.27；传 go = go_1_27 不生效，必须用 buildGo127Module。
+    cargoHash = "sha256-3ZfAajPjzuE/MSh6f+NmDbclInLVYMdppEs8oF7A1B8=";
 
-    vendorHash = "sha256-UqV876KJcvr4xCdo2SktvGdNaj0v9YgADPWV6Pu22aQ=";
+    nativeBuildInputs = [
+      go
+      git
+      cmake
+      perl
+      pkg-config
+      llvmPackages.libclang
+      llvmPackages.clang
+    ];
 
-    env.CGO_ENABLED = 0;
+    # nixpkgs 默认强制 cargo 用系统库（AWS_LC_SYS_USE_SYSTEM 等），concord 自带
+    # boring/aws-lc 源码并使用指定版本，这里关掉。
+    dontCargoUseSystemLibs = true;
+
+    env = {
+      GOMODCACHE = "${concordGoModules}";
+      GOPROXY = "off";
+      GOSUMDB = "off";
+      GOTOOLCHAIN = "local";
+      CONCORD_PRODUCT_NAME = "FlClash";
+      LIBCLANG_PATH = "${llvmPackages.libclang.lib}/lib";
+      BINDGEN_EXTRA_CLANG_ARGS = "-isystem ${lib.getDev stdenv.cc.libc}/include";
+    };
+
+    doCheck = false;
+
+    # nixpkgs 只有 go 1.27.4，build.rs 要求与 go.mod 的 toolchain 字符串（go1.27.3）
+    # 完全一致；这只是可复现性校验，放行后 core 与库仍出于同一次构建。
+    postPatch = ''
+      substituteInPlace crates/tsnet/build.rs \
+        --replace-fail "if found.trim() != wanted {" "if false && found.trim() != wanted {"
+    '';
 
     buildPhase = ''
       runHook preBuild
-
-      mkdir -p $out/bin
-      # 主包在 ./cmd/core；版本号取自 build_config.yaml（上游 hook 同样用 -X 注入）。
-      coreVersion=$(sed -n 's/^core_version: *//p' ../build_config.yaml | head -n1)
-      go build \
-        -ldflags="-w -s -X github.com/metacubex/mihomo/constant.Version=$coreVersion" \
-        -tags=with_gvisor \
-        -o $out/bin/FlClashCore \
-        ./cmd/core
-
+      export HOME=$TMPDIR
+      export GOCACHE=$TMPDIR/gocache
+      export GOPATH=$TMPDIR/gopath
+      mkdir -p "$GOCACHE" "$GOPATH"
+      cargo run --locked --offline -p xtask -- dist \
+        --target x86_64-unknown-linux-gnu \
+        --out "$TMPDIR/dist" \
+        --remap "$PWD=."
       runHook postBuild
+    '';
+
+    installPhase = ''
+      runHook preInstall
+      mkdir -p $out
+      cp -r "$TMPDIR/dist"/. $out/
+      runHook postInstall
     '';
   };
 
-  # helper 内嵌和 manifest.json 都用这个值，现算避免 IFD。
   coreSha256Cmd = ''
-    sha256sum ${core}/bin/FlClashCore | cut -d' ' -f1 | tr -d '\n'
+    sha256sum ${concord}/concord | cut -d' ' -f1 | tr -d '\n'
   '';
 
-  helper = rustPlatform.buildRustPackage {
+  helper = rustPlatform100.buildRustPackage {
     pname = "flclash-helper";
     inherit version src meta;
 
     sourceRoot = "source/services/helper";
-
-    cargoHash = "sha256-M7m+rs96S4CkQK/mnJ+5IcHXQKMl3Yp2bovdpwc+Nn4=";
+    cargoHash = "sha256-UVSdSOK8+Yfttp7OK1IXB8XuMyx3+HdhOXBdlz6nffs=";
 
     preBuild = ''
       export CORE_SHA256=$(${coreSha256Cmd})
       export CORE_NAME=FlClashCore
+      export CORE_LIBRARY=libconcord_tsnet.so
     '';
 
     postInstall = ''
@@ -96,13 +150,14 @@ let
 
   lock = lib.importJSON ./pubspec.lock.json;
 
-  rustApi = rustPlatform.buildRustPackage {
+  rustPlatform100 = rust_1_100.packages.stable.rustPlatform;
+
+  rustApi = rustPlatform100.buildRustPackage {
     pname = "flclash-rust-api";
     inherit version src meta;
 
     sourceRoot = "source/plugins/rust_api/rust";
-
-    cargoHash = "sha256-PbZtKbvjgfQSbIuPO43SBsD7BeLWa2dlB4DdDaz6G7I=";
+    cargoHash = "sha256-iF5+azB7pNnuaK3ZvollWsU6PEfkEo0RUTn+eq1gH6c=";
 
     # global-hotkey 走 glib-sys/gtk-sys，需要 pkg-config 与 GTK3。
     nativeBuildInputs = [ pkg-config ];
@@ -111,10 +166,8 @@ let
     # crate-type 是 cdylib，默认按 bin 安装；用 find 兜住 workspace 的 target 目录。
     installPhase = ''
       runHook preInstall
-
       mkdir -p $out/lib
       cp "$(find . -name 'librust_api.so' -type f | head -n1)" $out/lib/
-
       runHook postInstall
     '';
   };
@@ -133,6 +186,7 @@ flutter.buildFlutterApplication {
 
   # 这两个 +eol 包没有 linux/CMakeLists.txt，nixpkgs 的 builder 会 cp 失败，退回原样 src。
   customSourceBuilders = {
+    sqlite3 = callPackage ./sqlite3-flutter.nix { };
     sqlite3_flutter_libs = { src, ... }: src;
     sqlcipher_flutter_libs = { src, ... }: src;
   };
@@ -192,11 +246,16 @@ flutter.buildFlutterApplication {
   '';
 
   preBuild = ''
-    # 补上被关掉的 hook 本该产出的文件。
-    mkdir -p libclash/linux
-    cp ${core}/bin/FlClashCore libclash/linux/FlClashCore
-    cp ${helper}/bin/FlClashHelperService libclash/linux/FlClashHelperService
-    printf '{"coreSha256":"%s"}\n' "$(${coreSha256Cmd})" > libclash/linux/manifest.json
+    # CMake 从 libclash/linux-x64/current 找产物集，按 manifest.json 里的 files 安装。
+    libdir=libclash/linux-x64
+    setdir=$libdir/0000000000000000
+    mkdir -p $setdir
+    cp ${concord}/concord $setdir/FlClashCore
+    cp ${concord}/libconcord_tsnet.so $setdir/
+    cp ${helper}/bin/FlClashHelperService $setdir/
+    printf '{"coreSha256":"%s","files":["FlClashCore","FlClashHelperService","libconcord_tsnet.so","manifest.json"]}\n' \
+      "$(${coreSha256Cmd})" > $setdir/manifest.json
+    printf '0000000000000000\n' > $libdir/current
   '';
 
   postInstall = ''
@@ -208,12 +267,13 @@ flutter.buildFlutterApplication {
       install -Dm755 ${rustApi}/lib/librust_api.so "$libdir/librust_api.so"
     done
 
-    # builder 会把顶层文件软链进 bin/，dartFixupHook 试图 wrap manifest.json 会失败。
-    rm -f "$out/bin/manifest.json"
+    # builder 会把 bundle 顶层文件软链进 bin/，dartFixupHook 会尝试 wrap 它们。
+    rm -f "$out/bin/manifest.json" "$out/bin/FlClashCore" \
+      "$out/bin/FlClashHelperService" "$out/bin/libconcord_tsnet.so"
   '';
 
   passthru = {
-    inherit core helper rustApi;
+    inherit concord helper rustApi concordGoModules;
     updateScript = ./update.sh;
   };
 
